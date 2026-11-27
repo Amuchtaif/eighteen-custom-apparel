@@ -11,16 +11,51 @@ export function formatRupiah(value: number | string): string {
 export function formatDate(dateString?: string | null): string {
   if (!dateString) return '-';
   try {
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(dateString);
     const d = new Date(dateString);
     if (isNaN(d.getTime())) return dateString;
     return new Intl.DateTimeFormat('id-ID', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
+      // A bare DATE is parsed as UTC midnight; format it in UTC so it never shifts a day.
+      timeZone: dateOnly ? 'UTC' : APP_TIMEZONE,
     }).format(d);
   } catch {
     return dateString;
   }
+}
+
+export const APP_TIMEZONE = 'Asia/Jakarta';
+
+/** Current calendar date (YYYY-MM-DD) in Asia/Jakarta. */
+export function todayJakarta(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+/** Minutes since midnight in Asia/Jakarta. */
+export function minutesNowJakarta(date: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: APP_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const h = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+  const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return h * 60 + m;
+}
+
+/** Days since epoch for a YYYY-MM-DD string (timezone-free), or null if invalid. */
+function dayNumber(ymd: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return null;
+  return Math.round(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000);
 }
 
 export interface DeadlineCalculation {
@@ -42,14 +77,13 @@ export function calculateDeadlineInfo(deadlineString?: string | null): DeadlineC
     };
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const deadline = new Date(deadlineString);
-  deadline.setHours(0, 0, 0, 0);
-
-  const diffTime = deadline.getTime() - today.getTime();
-  const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  // Compare calendar dates in Asia/Jakarta, independent of server/browser timezone.
+  const deadlineDay = dayNumber(String(deadlineString).slice(0, 10));
+  const todayDay = dayNumber(todayJakarta());
+  if (deadlineDay === null || todayDay === null) {
+    return { daysLeft: 999, text: '-', label: '-', tier: 'blue', badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' };
+  }
+  const daysLeft = deadlineDay - todayDay;
 
   let text = '';
   let tier: 'blue' | 'yellow' | 'orange' | 'red' = 'blue';

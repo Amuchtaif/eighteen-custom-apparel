@@ -1,123 +1,84 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { query, queryOne } from '@/lib/db';
-import { getSessionFromRequest } from '@/lib/auth';
+import {
+  requireSession,
+  readJson,
+  handleApiError,
+  parseId,
+  withTransaction,
+  txQueryOne,
+  HttpError,
+  ROLE_GROUPS,
+} from '../../../_lib/http';
+import { PROGRESS_KEYS, ProgressKey, STAGE_LABEL, statusFromFlags, progressSummary } from '../../../_lib/production';
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const session = getSessionFromRequest(req);
-    const userId = session?.user?.id || 1;
-    const orderId = Number(params.id);
+    const session = await requireSession(req, ROLE_GROUPS.production);
+    const orderId = parseId(params.id, 'ID pesanan');
+    const body = await readJson(req);
 
-    const body = await req.json();
-    const stage = (body.stage || '').toLowerCase(); // print, press, pola, jahit, finish
-    const status = Boolean(body.status);
-
-    const validStages = ['print', 'press', 'pola', 'jahit', 'finish'];
-    if (!validStages.includes(stage)) {
-      return NextResponse.json(
-        { success: false, message: 'Tahapan produksi tidak valid.' },
-        { status: 400 }
-      );
+    const stage = typeof body.stage === 'string' ? body.stage.trim().toLowerCase() : '';
+    if (!(PROGRESS_KEYS as readonly string[]).includes(stage)) {
+      throw new HttpError(400, 'Tahapan produksi tidak valid.');
     }
+    if (typeof body.status !== 'boolean' && body.status !== 0 && body.status !== 1) {
+      throw new HttpError(400, 'Status tahapan harus bernilai true/false.');
+    }
+    const key = stage as ProgressKey;
+    const status = body.status === true || body.status === 1;
+    const stageLabel = STAGE_LABEL[key];
 
-    // Ensure progress record exists
-    let progress = await queryOne<any>(
-      'SELECT * FROM production_progress WHERE order_id = ?',
-      [orderId]
-    );
+    const result = await withTransaction(async (conn) => {
+      const order = await txQueryOne<any>(
+        conn, 'SELECT id, status_produksi FROM orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [orderId]
+      );
+      if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
 
-    if (!progress) {
-      await query(
+      await conn.query(
         `INSERT INTO production_progress (order_id, print_status, press_status, pola_status, jahit_status, finish_status, created_at, updated_at)
-         VALUES (?, 0, 0, 0, 0, 0, NOW(), NOW())`,
+         VALUES (?, 0, 0, 0, 0, 0, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE order_id = order_id`,
         [orderId]
       );
-      progress = await queryOne<any>(
-        'SELECT * FROM production_progress WHERE order_id = ?',
-        [orderId]
+
+      // Column names come from the whitelist above, never from raw input. Timestamp uses DB NOW() (WIB).
+      await conn.query(
+        `UPDATE production_progress
+            SET ${key}_status = ?, ${key}_at = ${status ? 'NOW()' : 'NULL'}, updated_at = NOW()
+          WHERE order_id = ?`,
+        [status ? 1 : 0, orderId]
       );
-    }
 
-    const columnStatus = `${stage}_status`;
-    const columnAt = `${stage}_at`;
-    const atValue = status ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null;
+      const progress = await txQueryOne<any>(conn, 'SELECT * FROM production_progress WHERE order_id = ?', [orderId]);
+      const newStatus = statusFromFlags(progress, order.status_produksi);
 
-    // Update progress table
-    await query(
-      `UPDATE production_progress SET ${columnStatus} = ?, ${columnAt} = ?, updated_at = NOW() WHERE order_id = ?`,
-      [status ? 1 : 0, atValue, orderId]
-    );
+      await conn.query('UPDATE orders SET status_produksi = ?, updated_at = NOW() WHERE id = ?', [newStatus, orderId]);
+      await conn.query(
+        `INSERT INTO production_progress_histories (order_id, user_id, stage, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          orderId,
+          session.user.id,
+          stageLabel,
+          status ? 1 : 0,
+          `Tahapan ${stageLabel} diubah menjadi ${status ? 'Selesai' : 'Belum Selesai'}`,
+        ]
+      );
+      return { progress, newStatus };
+    });
 
-    // Fetch updated progress
-    const updatedProgress = await queryOne<any>(
-      'SELECT * FROM production_progress WHERE order_id = ?',
-      [orderId]
-    );
-
-    // Determine new status_produksi
-    let newStatus = 'Antrian';
-    if (updatedProgress.finish_status) {
-      newStatus = 'Selesai';
-    } else if (updatedProgress.jahit_status) {
-      newStatus = 'Finish';
-    } else if (updatedProgress.pola_status) {
-      newStatus = 'Jahit';
-    } else if (updatedProgress.press_status) {
-      newStatus = 'Pola';
-    } else if (updatedProgress.print_status) {
-      newStatus = 'Press';
-    }
-
-    await query(
-      'UPDATE orders SET status_produksi = ?, updated_at = NOW() WHERE id = ?',
-      [newStatus, orderId]
-    );
-
-    // Log to production_progress_histories
-    const stageNames: Record<string, string> = {
-      print: 'Print',
-      press: 'Press',
-      pola: 'Pola',
-      jahit: 'Jahit',
-      finish: 'Finish',
-    };
-    const stageLabel = stageNames[stage] || stage;
-
-    await query(
-      `INSERT INTO production_progress_histories (order_id, user_id, stage, status, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, NOW(), NOW())`,
-      [
-        orderId,
-        userId,
-        stageLabel,
-        status ? 1 : 0,
-        `Tahapan ${stageLabel} diubah menjadi ${status ? 'Selesai' : 'Belum Selesai'}`,
-      ]
-    );
-
-    // Calculate percentage
-    const stages = [
-      updatedProgress.print_status,
-      updatedProgress.press_status,
-      updatedProgress.pola_status,
-      updatedProgress.jahit_status,
-      updatedProgress.finish_status,
-    ];
-    const completedCount = stages.filter(Boolean).length;
-    const percentage = Math.round((completedCount / 5) * 100);
-
+    const { completed, total, percentage } = progressSummary(result.progress);
     return NextResponse.json({
       success: true,
       message: `Tahapan ${stageLabel} berhasil diperbarui.`,
-      progress: updatedProgress,
-      order_status: newStatus,
+      progress: result.progress,
+      order_status: result.newStatus,
       percentage,
-      completed_count: completedCount,
-      total_count: 5,
+      completed_count: completed,
+      total_count: total,
     });
-  } catch (error: any) {
-    console.error('Toggle progress error:', error);
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'POST /api/orders/[id]/toggle-progress');
   }
 }
-

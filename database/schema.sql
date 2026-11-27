@@ -69,6 +69,7 @@ CREATE TABLE `attendances` (
   KEY `attendances_employee_id_foreign` (`employee_id`),
   KEY `attendances_office_id_foreign` (`office_id`),
   KEY `attendances_work_shift_id_foreign` (`work_shift_id`),
+  KEY `idx_att_emp_checkin` (`employee_id`,`check_in_time`),
   CONSTRAINT `attendances_employee_id_foreign` FOREIGN KEY (`employee_id`) REFERENCES `employees` (`id`) ON DELETE CASCADE,
   CONSTRAINT `attendances_office_id_foreign` FOREIGN KEY (`office_id`) REFERENCES `offices` (`id`) ON DELETE SET NULL,
   CONSTRAINT `attendances_work_shift_id_foreign` FOREIGN KEY (`work_shift_id`) REFERENCES `work_shifts` (`id`) ON DELETE SET NULL
@@ -248,6 +249,7 @@ CREATE TABLE `employees` (
   `updated_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `employees_employee_code_unique` (`employee_code`),
+  UNIQUE KEY `employees_user_id_unique` (`user_id`),
   KEY `employees_user_id_foreign` (`user_id`),
   KEY `employees_office_id_foreign` (`office_id`),
   KEY `employees_work_shift_id_foreign` (`work_shift_id`),
@@ -302,6 +304,7 @@ CREATE TABLE `invoices` (
   `updated_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `invoices_invoice_number_unique` (`invoice_number`),
+  UNIQUE KEY `invoices_order_id_unique` (`order_id`),
   KEY `invoices_order_id_foreign` (`order_id`),
   CONSTRAINT `invoices_order_id_foreign` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -493,7 +496,6 @@ CREATE TABLE `orders` (
   `budget_perkiraan` decimal(15,2) DEFAULT NULL,
   `tanggal_masuk` date NOT NULL,
   `deadline` date NOT NULL,
-  `estimasi_selesai` date DEFAULT NULL,
   `catatan` text COLLATE utf8mb4_unicode_ci,
   `lokasi_produksi` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT 'Kantor Produksi',
   `designer_id` bigint unsigned DEFAULT NULL,
@@ -511,6 +513,7 @@ CREATE TABLE `orders` (
   KEY `orders_operator_print_id_foreign` (`operator_print_id`),
   KEY `orders_penjahit_id_foreign` (`penjahit_id`),
   KEY `orders_qc_id_foreign` (`qc_id`),
+  KEY `idx_orders_prod_deadline` (`status_produksi`,`deadline`,`tanggal_masuk`),
   CONSTRAINT `orders_customer_id_foreign` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE CASCADE,
   CONSTRAINT `orders_designer_id_foreign` FOREIGN KEY (`designer_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
   CONSTRAINT `orders_operator_print_id_foreign` FOREIGN KEY (`operator_print_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
@@ -645,6 +648,7 @@ CREATE TABLE `production_progress` (
   `created_at` timestamp NULL DEFAULT NULL,
   `updated_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `production_progress_order_id_unique` (`order_id`),
   KEY `production_progress_order_id_foreign` (`order_id`),
   CONSTRAINT `production_progress_order_id_foreign` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

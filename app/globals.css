@@ -8,12 +8,19 @@
   --background-end-rgb: 255, 255, 255;
 }
 
-body {
-  color: rgb(var(--foreground-rgb));
-  background: #F8FAFC;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-  margin: 0;
-  padding: 0;
+@layer base {
+  body {
+    color: rgb(var(--foreground-rgb));
+    background-color: #F8FAFC;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+html.dark body {
+  color: #f1f5f9;
+  background-color: #0f172a;
 }
 
 /* Custom scrollbar */
@@ -73,17 +80,150 @@ body {
   color: #0f172a;
 }
 .fc .fc-button-primary {
-  background-color: #0284c7 !important;
-  border-color: #0284c7 !important;
+  background-color: #0369a1 !important;
+  border-color: #0369a1 !important;
   font-weight: 600;
   border-radius: 0.5rem !important;
   padding: 0.35rem 0.75rem !important;
 }
 .fc .fc-button-primary:hover {
-  background-color: #0369a1 !important;
-  border-color: #0369a1 !important;
+  background-color: #075985 !important;
+  border-color: #075985 !important;
+}
+.fc .fc-event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  .fc .fc-daygrid-event .fc-event-title {
+    white-space: nowrap;
+  }
 }
 .fc-theme-standard td, .fc-theme-standard th {
   border-color: #e2e8f0 !important;
+}
+.fc .fc-event {
+  cursor: pointer;
+}
+.fc .fc-daygrid-event {
+  white-space: normal;
+}
+
+/* Toolbar kalender responsif di layar kecil (375px) */
+@media (max-width: 640px) {
+  .fc .fc-toolbar {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .fc .fc-toolbar-title {
+    font-size: 1rem !important;
+  }
+  .fc .fc-button {
+    padding: 0.25rem 0.5rem !important;
+    font-size: 0.75rem !important;
+  }
+}
+
+/* ===================== DARK MODE ===================== */
+.dark body {
+  color: rgb(241, 245, 249);
+}
+.dark ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Kontrol form tanpa kelas bg/teks eksplisit (spesifisitas rendah via :where agar kelas dark: tetap menang) */
+.dark :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea) {
+  background-color: rgb(15 23 42);
+  color: rgb(241 245 249);
+  border-color: rgb(51 65 85);
+}
+.dark :where(input, textarea)::placeholder {
+  color: rgb(100 116 139);
+}
+.dark :where(option) {
+  background-color: rgb(15 23 42);
+  color: rgb(241 245 249);
+}
+
+/* TipTap dark */
+.dark .ProseMirror {
+  color: rgb(226 232 240);
+}
+.dark .ProseMirror blockquote {
+  color: #94a3b8;
+}
+.dark .ProseMirror hr {
+  border-color: #334155;
+}
+
+.dark .fc {
+  --fc-page-bg-color: #0f172a;
+  --fc-neutral-bg-color: #1e293b;
+  --fc-neutral-text-color: #94a3b8;
+  --fc-border-color: #1e293b;
+  --fc-today-bg-color: rgba(14, 165, 233, 0.12);
+  --fc-list-event-hover-bg-color: #1e293b;
+  --fc-highlight-color: rgba(14, 165, 233, 0.2);
+}
+/* FullCalendar dark */
+.dark .fc .fc-toolbar-title {
+  color: #f1f5f9;
+}
+.dark .fc-theme-standard td,
+.dark .fc-theme-standard th,
+.dark .fc-theme-standard .fc-scrollgrid {
+  border-color: #1e293b !important;
+}
+.dark .fc .fc-col-header-cell-cushion,
+.dark .fc .fc-daygrid-day-number,
+.dark .fc .fc-timegrid-slot-label-cushion,
+.dark .fc .fc-timegrid-axis-cushion {
+  color: #cbd5e1;
+}
+.dark .fc .fc-day-today {
+  background-color: rgba(14, 165, 233, 0.12) !important;
+}
+.dark .fc .fc-daygrid-day.fc-day-other .fc-daygrid-day-top {
+  opacity: 0.5;
+}
+.dark .fc .fc-popover {
+  background: #0f172a;
+  border-color: #334155;
+}
+.dark .fc .fc-popover-header {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+/* ===================== PRINT ===================== */
+/* Saat mencetak, hanya area .print-area yang dicetak (faktur, SPK, laporan) */
+@media print {
+  html, body {
+    background: #fff !important;
+    color: #0f172a !important;
+  }
+  body:has(.print-area) * {
+    visibility: hidden;
+  }
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
+    visibility: visible;
+  }
+  body:has(.print-area) .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  .no-print {
+    display: none !important;
+  }
 }
 

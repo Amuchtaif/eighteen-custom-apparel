@@ -1,5 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { verifyToken } from '@/lib/auth';
 import ThemeToggle from '@/components/ThemeToggle';
 import { 
   Shirt, 
@@ -27,10 +29,17 @@ import {
 } from 'lucide-react';
 
 export default function HomePage() {
-  const adminPhone = '6281234567890';
-  const waConsultUrl = `https://wa.me/${adminPhone}?text=${encodeURIComponent(
-    'Halo Eighteen Custom Apparel, saya ingin konsultasi pembuatan jersey/apparel custom untuk tim saya.'
-  )}`;
+  const cookieStore = cookies();
+  const token = cookieStore.get('auth_token')?.value;
+  const user = token ? verifyToken(token) : null;
+
+  const rawWa = (process.env.NEXT_PUBLIC_WA_ADMIN || '').replace(/\D/g, '');
+  const adminPhone = /^\d{8,15}$/.test(rawWa) ? rawWa : '';
+  const waConsultUrl = adminPhone
+    ? `https://wa.me/${adminPhone}?text=${encodeURIComponent(
+        'Halo Eighteen Custom Apparel, saya ingin konsultasi pembuatan jersey/apparel custom untuk tim saya.'
+      )}`
+    : '';
 
   return (
     <div className="min-h-screen bg-white dark:bg-slate-900 text-slate-900 dark:text-white flex flex-col selection:bg-blue-600 selection:text-white transition-colors duration-200">
@@ -40,7 +49,7 @@ export default function HomePage() {
           {/* Brand Logo */}
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-slate-800 border border-blue-200 dark:border-slate-700 flex items-center justify-center p-1.5 shadow-sm shadow-blue-500/10 overflow-hidden">
-              <img src="/icon.png" alt="Eighteen Logo" className="w-full h-full object-contain" />
+              <img src="/logo.png" alt="Eighteen Logo" className="w-full h-full object-contain" />
             </div>
             <div>
               <span className="font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">EIGHTEEN</span>
@@ -78,14 +87,25 @@ export default function HomePage() {
 
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
 
-            <Link
-              href="/login"
-              className="hidden lg:flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition"
-              title="Akses Internal Staff"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>Staff Portal</span>
-            </Link>
+            {user ? (
+              <Link
+                href={user.role_name?.toLowerCase() === 'owner' || user.role_name?.toLowerCase() === 'super admin' ? '/dashboard' : '/employee/dashboard'}
+                className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold transition hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                title={`Masuk sebagai ${user.name}`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Dashboard ({user.name.split(' ')[0]})</span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                className="hidden lg:flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition"
+                title="Akses Internal Staff"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Staff Portal</span>
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -132,15 +152,17 @@ export default function HomePage() {
                     <span>Lacak Pesanan</span>
                   </Link>
 
-                  <a
-                    href={waConsultUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-5 py-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold text-xs sm:text-sm transition border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center gap-2 text-center"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>WhatsApp</span>
-                  </a>
+                  {waConsultUrl && (
+                    <a
+                      href={waConsultUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-5 py-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold text-xs sm:text-sm transition border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center gap-2 text-center"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
                 </div>
 
                 {/* 4 Trust Highlights */}
@@ -304,7 +326,7 @@ export default function HomePage() {
                     <div className="text-3xl font-black text-slate-900 dark:text-white mt-1">
                       Rp 120.000 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">/ pcs</span>
                     </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-500 block mt-1">Min. pemesanan 12 pcs</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">Min. pemesanan 12 pcs</span>
                   </div>
 
                   <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-300 mb-8">
@@ -364,7 +386,7 @@ export default function HomePage() {
                     <div className="text-3xl font-black text-blue-600 dark:text-blue-400 mt-1">
                       Rp 145.000 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">/ pcs</span>
                     </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-500 block mt-1">Min. pemesanan 12 pcs</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">Min. pemesanan 12 pcs</span>
                   </div>
 
                   <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-200 mb-8">
@@ -424,7 +446,7 @@ export default function HomePage() {
                     <div className="text-3xl font-black text-slate-900 dark:text-white mt-1">
                       Rp 175.000 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">/ pcs</span>
                     </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-500 block mt-1">Min. pemesanan 12 pcs</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">Min. pemesanan 12 pcs</span>
                   </div>
 
                   <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-300 mb-8">
@@ -584,15 +606,17 @@ export default function HomePage() {
                     <ArrowRight className="w-4 h-4" />
                   </Link>
 
-                  <a
-                    href={waConsultUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full sm:w-auto px-8 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 border border-emerald-400"
-                  >
-                    <MessageCircle className="w-4 h-4 fill-white" />
-                    <span>Chat WhatsApp Desainer</span>
-                  </a>
+                  {waConsultUrl && (
+                    <a
+                      href={waConsultUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full sm:w-auto px-8 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 border border-emerald-400"
+                    >
+                      <MessageCircle className="w-4 h-4 fill-white" />
+                      <span>Chat WhatsApp Desainer</span>
+                    </a>
+                  )}
                 </div>
 
                 <p className="text-[11px] text-blue-200 mt-6">
@@ -609,11 +633,11 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1 flex items-center justify-center shadow-sm">
-              <img src="/icon.png" alt="Eighteen Logo" className="w-full h-full object-contain" />
+              <img src="/logo.png" alt="Eighteen Logo" className="w-full h-full object-contain" />
             </div>
             <div>
               <p className="font-bold text-slate-900 dark:text-white text-sm">Eighteen Custom Apparel</p>
-              <p className="text-[11px] text-slate-500">Konveksi Jersey & Sportswear Printing Sublimasi</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Konveksi Jersey & Sportswear Printing Sublimasi</p>
             </div>
           </div>
 
@@ -621,11 +645,16 @@ export default function HomePage() {
             <Link href="/track-order" className="hover:text-blue-600 dark:hover:text-white transition">Lacak Pesanan</Link>
             <Link href="/custom-order" className="hover:text-blue-600 dark:hover:text-white transition">Form Pemesanan</Link>
             <a href="#pricing" className="hover:text-blue-600 dark:hover:text-white transition">Paket Harga</a>
-            <Link href="/login" className="hover:text-blue-600 dark:hover:text-white transition">Portal Staff</Link>
+            <Link
+              href={user ? (user.role_name?.toLowerCase() === 'owner' || user.role_name?.toLowerCase() === 'super admin' ? '/dashboard' : '/employee/dashboard') : '/login'}
+              className="hover:text-blue-600 dark:hover:text-white transition"
+            >
+              {user ? 'Dashboard Staff' : 'Portal Staff'}
+            </Link>
           </div>
 
-          <p className="text-[11px] text-slate-500">
-            &copy; {new Date().getFullYear()} Eighteen Custom Apparel. All rights reserved.
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            &copy; {new Date().getFullYear()} Eighteen Custom Apparel. Hak cipta dilindungi.
           </p>
         </div>
       </footer>

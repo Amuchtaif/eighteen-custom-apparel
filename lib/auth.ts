@@ -3,16 +3,52 @@ import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 import { AuthSession } from './types';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secret-jwt-key-eighteen-apparel-2026';
-const COOKIE_NAME = 'auth_token';
+export const COOKIE_NAME = 'auth_token';
+export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+/** `secure` only when the request really arrived over HTTPS (directly or via a proxy). */
+export function isHttpsRequest(req: NextRequest): boolean {
+  const forwarded = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  return req.nextUrl.protocol === 'https:' || forwarded === 'https';
+}
+
+export function authCookieOptions(req: NextRequest, maxAge = SESSION_MAX_AGE_SECONDS) {
+  return {
+    httpOnly: true,
+    secure: isHttpsRequest(req),
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge,
+  };
+}
+
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is missing or empty.');
+  }
+  return secret;
+}
 
 export function signToken(payload: AuthSession['user']): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  const { id, name, email, role_id, role_name } = payload;
+  return jwt.sign({ id, name, email, role_id, role_name }, getJwtSecret(), {
+    expiresIn: SESSION_MAX_AGE_SECONDS,
+    algorithm: 'HS256',
+  });
 }
 
 export function verifyToken(token: string): AuthSession['user'] | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as AuthSession['user'];
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] }) as any;
+    if (!decoded || typeof decoded !== 'object' || !Number.isSafeInteger(Number(decoded.id))) return null;
+    return {
+      id: Number(decoded.id),
+      name: String(decoded.name ?? ''),
+      email: String(decoded.email ?? ''),
+      role_id: Number(decoded.role_id),
+      role_name: String(decoded.role_name ?? ''),
+    };
   } catch {
     return null;
   }
@@ -48,8 +84,8 @@ export function getDashboardRedirect(roleName?: string): string {
   return '/employee/dashboard';
 }
 
-export function isAllowedRole(roleName: string, allowedRoles: string[]): boolean {
-  const r = roleName.toLowerCase();
-  return allowedRoles.some((ar) => ar.toLowerCase() === r);
+export function isAllowedRole(roleName?: string, allowedRoles: string[] = []): boolean {
+  if (!roleName) return false;
+  const r = roleName.toLowerCase().trim();
+  return allowedRoles.some((ar) => ar.toLowerCase().trim() === r);
 }
-

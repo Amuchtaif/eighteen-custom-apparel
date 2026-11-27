@@ -1,66 +1,24 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { query } from '@/lib/db';
-import { getSessionFromRequest } from '@/lib/auth';
+import { makeMasterDataHandlers } from '../../_lib/master-data';
+import { parseNumber, parseString, ROLE_GROUPS } from '../../_lib/http';
 
-export async function GET() {
-  try {
-    const data = await query('SELECT * FROM offices ORDER BY id ASC');
-    return NextResponse.json({ success: true, data });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
+export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+const handlers = makeMasterDataHandlers({
+  table: 'offices',
+  label: 'Lokasi kantor',
+  writeRoles: ROLE_GROUPS.masterData,
+  parse: (b) => ({
+    name: parseString(b.name, 'Nama kantor', { required: true, max: 255 }),
+    address: parseString(b.address, 'Alamat', { max: 2000 }),
+    // BH-37: NaN/null/'' coordinates are rejected instead of pointing the geofence to (0,0).
+    latitude: parseNumber(b.latitude, 'Latitude', { min: -90, max: 90 }),
+    longitude: parseNumber(b.longitude, 'Longitude', { min: -180, max: 180 }),
+    radius_meter: parseNumber(b.radius_meter, 'Radius (meter)', { min: 10, max: 100000, integer: true, fallback: 100 }),
+  }),
+  usage: [['SELECT COUNT(*) AS c FROM employees WHERE office_id = ?', 'Lokasi kantor sedang digunakan oleh karyawan.']],
+});
 
-    const { name, address, latitude, longitude, radius_meter, is_active } = await req.json();
-    if (!name || latitude === undefined || longitude === undefined) {
-      return NextResponse.json({ success: false, message: 'Nama, latitude, dan longitude kantor wajib diisi.' }, { status: 422 });
-    }
-
-    const res: any = await query(
-      `INSERT INTO offices (name, address, latitude, longitude, radius_meter, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-      [name, address || '', latitude, longitude, radius_meter || 100, is_active !== false ? 1 : 0]
-    );
-
-    return NextResponse.json({ success: true, message: 'Lokasi kantor berhasil ditambahkan.', data: { id: res.insertId } });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
-export async function PUT(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-
-    const { id, name, address, latitude, longitude, radius_meter, is_active } = await req.json();
-    await query(
-      `UPDATE offices SET name = ?, address = ?, latitude = ?, longitude = ?, radius_meter = ?, is_active = ?, updated_at = NOW() WHERE id = ?`,
-      [name, address || '', latitude, longitude, radius_meter || 100, is_active ? 1 : 0, id]
-    );
-    return NextResponse.json({ success: true, message: 'Lokasi kantor berhasil diperbarui.' });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
-export async function DELETE(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-
-    const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
-
-    await query('DELETE FROM offices WHERE id = ?', [id]);
-    return NextResponse.json({ success: true, message: 'Lokasi kantor berhasil dihapus.' });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
+export const GET = handlers.GET;
+export const POST = handlers.POST;
+export const PUT = handlers.PUT;
+export const DELETE = handlers.DELETE;

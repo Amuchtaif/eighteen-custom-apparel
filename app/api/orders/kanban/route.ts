@@ -1,73 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { query, queryOne } from '@/lib/db';
-import { getSessionFromRequest } from '@/lib/auth';
+import {
+  requireSession,
+  readJson,
+  handleApiError,
+  parseId,
+  withTransaction,
+  txQueryOne,
+  HttpError,
+  ROLE_GROUPS,
+} from '../../_lib/http';
+import { PROGRESS_KEYS, PRODUCTION_STAGES, isProductionStage, flagsForStage } from '../../_lib/production';
 
 export async function POST(req: NextRequest) {
   try {
-    const session = getSessionFromRequest(req);
-    const userId = session?.user?.id || 1;
-
-    const { order_id, stage } = await req.json();
-
-    if (!order_id || !stage) {
-      return NextResponse.json({ success: false, message: 'Invalid payload' }, { status: 400 });
+    const session = await requireSession(req, ROLE_GROUPS.production);
+    const body = await readJson(req);
+    const orderId = parseId(body.order_id, 'ID pesanan');
+    const stage = typeof body.stage === 'string' ? body.stage.trim() : '';
+    if (!isProductionStage(stage)) {
+      throw new HttpError(400, `Tahapan tidak valid. Pilihan: ${PRODUCTION_STAGES.join(', ')}.`);
     }
 
-    // Update order status
-    await query('UPDATE orders SET status_produksi = ?, updated_at = NOW() WHERE id = ?', [
-      stage,
-      order_id,
-    ]);
+    const flags = flagsForStage(stage);
 
-    // Update progress flags based on stage
-    const stageMapping: Record<string, string[]> = {
-      Antrian: [],
-      Print: ['print_status'],
-      Press: ['print_status', 'press_status'],
-      Pola: ['print_status', 'press_status', 'pola_status'],
-      Jahit: ['print_status', 'press_status', 'pola_status', 'jahit_status'],
-      Finish: ['print_status', 'press_status', 'pola_status', 'jahit_status', 'finish_status'],
-      'Siap Kirim': ['print_status', 'press_status', 'pola_status', 'jahit_status', 'finish_status'],
-      Selesai: ['print_status', 'press_status', 'pola_status', 'jahit_status', 'finish_status'],
-    };
+    await withTransaction(async (conn) => {
+      const order = await txQueryOne<any>(
+        conn, 'SELECT id FROM orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+        [orderId]
+      );
+      if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan.');
 
-    const activeFlags = stageMapping[stage] || [];
+      await conn.query('UPDATE orders SET status_produksi = ?, updated_at = NOW() WHERE id = ?', [stage, orderId]);
+      await conn.query(
+        `INSERT INTO production_progress (order_id, print_status, press_status, pola_status, jahit_status, finish_status, created_at, updated_at)
+         VALUES (?, 0, 0, 0, 0, 0, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE order_id = order_id`,
+        [orderId]
+      );
 
-    // Ensure progress row exists
-    await query(
-      `INSERT INTO production_progress (order_id, print_status, press_status, pola_status, jahit_status, finish_status, created_at, updated_at)
-       VALUES (?, 0, 0, 0, 0, 0, NOW(), NOW())
-       ON DUPLICATE KEY UPDATE updated_at = NOW()`,
-      [order_id]
-    );
+      // DB-05: keep the original completion time, set NOW() for newly completed stages, clear undone ones.
+      const sets = PROGRESS_KEYS.map(
+        (k) =>
+          `${k}_status = ${flags[k]}, ${k}_at = ${flags[k] ? `COALESCE(${k}_at, NOW())` : 'NULL'}`
+      ).join(', ');
+      await conn.query(`UPDATE production_progress SET ${sets}, updated_at = NOW() WHERE order_id = ?`, [orderId]);
 
-    const updateFields = [
-      `print_status = ${activeFlags.includes('print_status') ? 1 : 0}`,
-      `press_status = ${activeFlags.includes('press_status') ? 1 : 0}`,
-      `pola_status = ${activeFlags.includes('pola_status') ? 1 : 0}`,
-      `jahit_status = ${activeFlags.includes('jahit_status') ? 1 : 0}`,
-      `finish_status = ${activeFlags.includes('finish_status') ? 1 : 0}`,
-    ];
-
-    await query(
-      `UPDATE production_progress SET ${updateFields.join(', ')}, updated_at = NOW() WHERE order_id = ?`,
-      [order_id]
-    );
-
-    // Audit log
-    await query(
-      `INSERT INTO production_progress_histories (order_id, user_id, stage, status, notes, created_at, updated_at)
-       VALUES (?, ?, ?, 1, ?, NOW(), NOW())`,
-      [order_id, userId, stage, `Pesanan dipindahkan ke tahapan ${stage} via Kanban Board`]
-    );
-
-    return NextResponse.json({
-      success: true,
-      message: `Pesanan berhasil dipindahkan ke tahapan ${stage}.`,
+      await conn.query(
+        `INSERT INTO production_progress_histories (order_id, user_id, stage, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, 1, ?, NOW(), NOW())`,
+        [orderId, session.user.id, stage, `Pesanan dipindahkan ke tahapan ${stage} via Kanban Board`]
+      );
     });
-  } catch (error: any) {
-    console.error('Kanban update error:', error);
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+
+    return NextResponse.json({ success: true, message: `Pesanan berhasil dipindahkan ke tahapan ${stage}.` });
+  } catch (error) {
+    return handleApiError(error, 'POST /api/orders/kanban');
   }
 }
-

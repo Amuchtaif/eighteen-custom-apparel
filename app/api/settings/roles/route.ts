@@ -1,78 +1,47 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { query, queryOne } from '@/lib/db';
-import { getSessionFromRequest } from '@/lib/auth';
+import { makeMasterDataHandlers } from '../../_lib/master-data';
+import { parseString, HttpError, ROLE_GROUPS } from '../../_lib/http';
 
-export async function GET(req: NextRequest) {
-  try {
-    const roles = await query('SELECT * FROM roles ORDER BY id ASC');
-    return NextResponse.json({ success: true, data: roles });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
+export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+/**
+ * BH-33: RBAC is name-based, so the roles the code depends on are locked:
+ * they cannot be renamed, deactivated or deleted (description stays editable).
+ */
+const SYSTEM_ROLES = ['super admin', 'owner', 'admin', 'finance', 'karyawan', 'customer'];
+const isSystemRole = (name: unknown) => SYSTEM_ROLES.includes(String(name || '').trim().toLowerCase());
 
-    const { name, description, is_active } = await req.json();
-    if (!name) return NextResponse.json({ success: false, message: 'Nama role wajib diisi.' }, { status: 422 });
-
-    const res: any = await query(
-      'INSERT INTO roles (name, description, is_active, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())',
-      [name, description || '', is_active !== false ? 1 : 0]
-    );
-
-    return NextResponse.json({
-      success: true,
-      message: 'Role berhasil ditambahkan.',
-      data: { id: res.insertId, name, description },
-    });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
-export async function PUT(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-
-    const { id, name, description, is_active } = await req.json();
-    await query(
-      'UPDATE roles SET name = ?, description = ?, is_active = ?, updated_at = NOW() WHERE id = ?',
-      [name, description || '', is_active ? 1 : 0, id]
-    );
-    return NextResponse.json({ success: true, message: 'Role berhasil diperbarui.' });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
-export async function DELETE(req: NextRequest) {
-  try {
-    const session = getSessionFromRequest(req);
-    if (!session) return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-
-    const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
-
-    // Prevent deletion if in use
-    const [userCount] = await query<any>('SELECT COUNT(*) as c FROM users WHERE role_id = ?', [id]);
-    const [empCount] = await query<any>('SELECT COUNT(*) as c FROM employees WHERE role_id = ?', [id]);
-
-    if ((userCount?.c || 0) > 0 || (empCount?.c || 0) > 0) {
-      return NextResponse.json(
-        { success: false, message: 'Role sedang digunakan oleh pengguna/karyawan dan tidak dapat dihapus.' },
-        { status: 422 }
-      );
+const handlers = makeMasterDataHandlers({
+  table: 'roles',
+  label: 'Role',
+  readRoles: ROLE_GROUPS.hrRead,
+  writeRoles: ROLE_GROUPS.management,
+  parse: (b) => ({
+    name: parseString(b.name, 'Nama role', { required: true, max: 255 }),
+    description: parseString(b.description, 'Deskripsi', { max: 255 }),
+  }),
+  guard: (existing, next, isActive) => {
+    if (!existing) {
+      if (next && isSystemRole(next.name)) throw new HttpError(409, 'Nama role tersebut sudah dipakai sistem.');
+      return;
     }
+    if (!isSystemRole(existing.name)) {
+      if (next && isSystemRole(next.name)) throw new HttpError(409, 'Nama role tersebut sudah dipakai sistem.');
+      return;
+    }
+    if (!next) throw new HttpError(409, `Role sistem "${existing.name}" tidak dapat dihapus.`);
+    if (String(next.name).trim().toLowerCase() !== String(existing.name).toLowerCase()) {
+      throw new HttpError(409, `Role sistem "${existing.name}" tidak dapat diganti namanya.`);
+    }
+    if (isActive === 0) throw new HttpError(409, `Role sistem "${existing.name}" tidak dapat dinonaktifkan.`);
+    next.name = existing.name;
+  },
+  usage: [
+    ['SELECT COUNT(*) AS c FROM users WHERE role_id = ?', 'Role sedang digunakan oleh pengguna dan tidak dapat dihapus.'],
+    ['SELECT COUNT(*) AS c FROM employees WHERE role_id = ?', 'Role sedang digunakan oleh karyawan dan tidak dapat dihapus.'],
+  ],
+});
 
-    await query('DELETE FROM roles WHERE id = ?', [id]);
-    return NextResponse.json({ success: true, message: 'Role berhasil dihapus.' });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
-  }
-}
-
+export const GET = handlers.GET;
+export const POST = handlers.POST;
+export const PUT = handlers.PUT;
+export const DELETE = handlers.DELETE;

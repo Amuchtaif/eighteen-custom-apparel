@@ -1,33 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { queryOne, query } from '@/lib/db';
+import { queryOne } from '@/lib/db';
 import { formatDate } from '@/lib/utils';
+import { handleApiError, HttpError } from '../_lib/http';
+import { enforceRateLimit } from '../_lib/rate-limit';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    enforceRateLimit(req, 'track-order', 30, 10 * 60 * 1000);
+
     const { searchParams } = new URL(req.url);
     const code = searchParams.get('code');
-
     if (!code || !code.trim()) {
-      return NextResponse.json(
-        { success: false, message: 'Silakan masukkan nomor pesanan.' },
-        { status: 400 }
-      );
+      throw new HttpError(400, 'Silakan masukkan nomor pesanan.');
     }
+
+    const rawInput = code.trim().slice(0, 50);
+    const cleanPhone = rawInput.replace(/[^0-9]/g, '');
 
     const order = await queryOne<any>(
       `SELECT o.*, c.company_name, pp.print_status, pp.press_status, pp.pola_status, pp.jahit_status, pp.finish_status
        FROM orders o
        LEFT JOIN customers c ON o.customer_id = c.id
        LEFT JOIN production_progress pp ON o.id = pp.order_id
-       WHERE o.kode_order = ?`,
-      [code.trim()]
+       WHERE o.deleted_at IS NULL
+         AND (o.kode_order = ?
+              OR c.phone = ?
+              OR (LENGTH(?) >= 8 AND REPLACE(REPLACE(c.phone, '-', ''), ' ', '') = ?))
+       ORDER BY o.id DESC LIMIT 1`,
+      [rawInput, rawInput, cleanPhone, cleanPhone]
     );
 
     if (!order) {
-      return NextResponse.json(
-        { success: false, message: 'Pesanan tidak ditemukan. Periksa kembali nomor pesanan Anda.' },
-        { status: 404 }
-      );
+      throw new HttpError(404, 'Pesanan tidak ditemukan. Periksa kembali nomor pesanan Anda.');
     }
 
     const stageDefinitions = [
@@ -42,19 +48,13 @@ export async function GET(req: NextRequest) {
     ];
 
     const isCompleted = order.status_produksi === 'Selesai';
-    const stages = stageDefinitions.map((s, idx) => {
-      let status = 'pending';
-      if (isCompleted || s.active) {
-        status = 'completed';
-      } else if (order.status_produksi === s.name) {
-        status = 'active';
-      }
-      return {
-        name: s.name,
-        label: s.label,
-        status,
-      };
-    });
+    // The first stage not yet completed is shown as the one in progress.
+    const firstPending = stageDefinitions.findIndex((s) => !(isCompleted || s.active));
+    const stages = stageDefinitions.map((s, idx) => ({
+      name: s.name,
+      label: s.label,
+      status: isCompleted || s.active ? 'completed' : idx === firstPending ? 'active' : 'pending',
+    }));
 
     return NextResponse.json({
       success: true,
@@ -69,8 +69,7 @@ export async function GET(req: NextRequest) {
       },
       stages,
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'GET /api/track-order');
   }
 }
-

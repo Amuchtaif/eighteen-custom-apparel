@@ -1,63 +1,57 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { queryOne } from '@/lib/db';
-import { signToken, getDashboardRedirect } from '@/lib/auth';
+import { query, queryOne } from '@/lib/db';
+import { signToken, getDashboardRedirect, authCookieOptions, COOKIE_NAME } from '@/lib/auth';
+import { readJson, handleApiError, jsonError } from '../../_lib/http';
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const body = await readJson(req);
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
 
     if (!email || !password) {
-      return NextResponse.json(
-        { success: false, message: 'Email dan password wajib diisi.' },
-        { status: 400 }
-      );
+      return jsonError(400, 'Email dan password wajib diisi.');
+    }
+    if (email.length > 255 || password.length > 200) {
+      return jsonError(401, 'Email atau password salah.');
     }
 
-    // Find user with role
     const user = await queryOne<any>(
-      `SELECT u.*, r.name as role_name 
-       FROM users u 
-       JOIN roles r ON u.role_id = r.id 
-       WHERE u.email = ? AND u.is_active = 1`,
+      `SELECT u.id, u.name, u.email, u.password, u.role_id, r.name AS role_name,
+              (SELECT e.status FROM employees e WHERE e.user_id = u.id AND e.deleted_at IS NULL ORDER BY e.id DESC LIMIT 1) AS employee_status
+         FROM users u
+         JOIN roles r ON u.role_id = r.id
+        WHERE u.email = ? AND u.is_active = 1 AND u.deleted_at IS NULL
+        LIMIT 1`,
       [email]
     );
 
-    if (!user) {
-      return NextResponse.json(
-        { success: false, message: 'Email atau password salah.' },
-        { status: 401 }
-      );
+    // Verify password first so the response never reveals whether an email exists or which role it has.
+    const isMatch = user ? await bcrypt.compare(password, String(user.password || '')) : false;
+    if (!user || !isMatch) {
+      return jsonError(401, 'Email atau password salah.');
     }
 
-    // Check customer restriction (task-customer-login-refaktor.md: customer login is completely disabled)
-    const roleLower = (user.role_name || '').toLowerCase();
-    if (roleLower === 'customer') {
-      return NextResponse.json(
-        { success: false, message: 'Akses tidak diizinkan. Pelanggan tidak memiliki akses login.' },
-        { status: 403 }
-      );
+    if (String(user.role_name || '').toLowerCase() === 'customer') {
+      return jsonError(403, 'Akses tidak diizinkan. Pelanggan tidak memiliki akses login.');
     }
-
-    // Verify password
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return NextResponse.json(
-        { success: false, message: 'Email atau password salah.' },
-        { status: 401 }
-      );
+    if (user.employee_status && user.employee_status !== 'active') {
+      return jsonError(403, 'Akun karyawan Anda sedang nonaktif. Hubungi HRD/Admin.');
     }
 
     const payload = {
-      id: user.id,
+      id: Number(user.id),
       name: user.name,
       email: user.email,
-      role_id: user.role_id,
+      role_id: Number(user.role_id),
       role_name: user.role_name,
     };
 
     const token = signToken(payload);
     const redirectUrl = getDashboardRedirect(user.role_name);
+
+    await query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [user.id]).catch(() => undefined);
 
     const response = NextResponse.json({
       success: true,
@@ -65,22 +59,9 @@ export async function POST(req: NextRequest) {
       user: payload,
       redirectUrl,
     });
-
-    response.cookies.set('auth_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-    });
-
+    response.cookies.set(COOKIE_NAME, token, authCookieOptions(req));
     return response;
-  } catch (error: any) {
-    console.error('Login error:', error);
-    return NextResponse.json(
-      { success: false, message: error.message || 'Terjadi kesalahan pada server.' },
-      { status: 500 }
-    );
+  } catch (error) {
+    return handleApiError(error, 'POST /api/auth/login');
   }
 }
-

@@ -1,13 +1,5 @@
-export type RoleName = 
-  | 'Super Admin' 
-  | 'Owner' 
-  | 'Admin' 
-  | 'Sales' 
-  | 'Production' 
-  | 'Produksi' 
-  | 'HRD' 
-  | 'Finance' 
-  | 'Keuangan';
+/** Role names as they exist in table `roles` (RBAC compares by name). */
+export type RoleName = 'Super Admin' | 'Owner' | 'Admin' | 'Karyawan' | 'Finance' | 'Customer';
 
 export interface User {
   id: number;
@@ -75,7 +67,6 @@ export interface Order {
   status_produksi: string;
   source: string;
   lokasi_produksi: string;
-  estimasi_selesai?: string;
   designer_id?: number;
   designer_name?: string;
   operator_print_id?: number;

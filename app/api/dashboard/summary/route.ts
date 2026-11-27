@@ -1,27 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { query, queryOne } from '@/lib/db';
-import { getSessionFromRequest } from '@/lib/auth';
+import { query } from '@/lib/db';
+import { requireSession, handleApiError, ROLE_GROUPS } from '../../_lib/http';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = getSessionFromRequest(req);
-    if (!session) {
-      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
-    }
+    // Executive dashboard (incl. revenue) — same audience as the /dashboard menu.
+    await requireSession(req, ROLE_GROUPS.admin);
 
-    const today = new Date().toISOString().split('T')[0];
-
-    const [revRow] = await query<any>('SELECT COALESCE(SUM(total_tagihan), 0) as total_revenue FROM orders');
-    const [ordersRow] = await query<any>('SELECT COUNT(*) as total_orders FROM orders');
-    const [activeRow] = await query<any>(`SELECT COUNT(*) as active_orders FROM orders WHERE status_produksi != 'Selesai'`);
-    const [doneRow] = await query<any>(`SELECT COUNT(*) as completed_orders FROM orders WHERE status_produksi = 'Selesai'`);
-    const [lateRow] = await query<any>(
-      `SELECT COUNT(*) as delayed_orders FROM orders WHERE status_produksi != 'Selesai' AND DATE(deadline) < ?`,
-      [today]
+    // Deleted orders excluded (DB-02); "today" = CURDATE() in the DB session timezone (WIB).
+    const [stats] = await query<any>(
+      `SELECT
+         COALESCE(SUM(total_tagihan), 0) AS total_revenue,
+         COUNT(*) AS total_orders,
+         COALESCE(SUM(status_produksi <> 'Selesai'), 0) AS active_orders,
+         COALESCE(SUM(status_produksi = 'Selesai'), 0) AS completed_orders,
+         COALESCE(SUM(status_produksi <> 'Selesai' AND deadline < CURDATE()), 0) AS delayed_orders
+       FROM orders
+       WHERE deleted_at IS NULL`
     );
     const [attRow] = await query<any>(
-      `SELECT COUNT(*) as today_attendance FROM attendances WHERE DATE(check_in_time) = ?`,
-      [today]
+      `SELECT COUNT(*) AS today_attendance FROM attendances
+        WHERE check_in_time >= CURDATE() AND check_in_time < CURDATE() + INTERVAL 1 DAY`
     );
 
     const recentOrders = await query<any>(
@@ -29,30 +30,31 @@ export async function GET(req: NextRequest) {
               c.company_name as customer_name
        FROM orders o
        LEFT JOIN customers c ON o.customer_id = c.id
+       WHERE o.deleted_at IS NULL
        ORDER BY o.id DESC LIMIT 6`
     );
 
     const stagesBreakdown = await query<any>(
       `SELECT status_produksi as stage, COUNT(*) as count
        FROM orders
+       WHERE deleted_at IS NULL
        GROUP BY status_produksi`
     );
 
     return NextResponse.json({
       success: true,
       stats: {
-        total_revenue: Number(revRow?.total_revenue || 0),
-        total_orders: Number(ordersRow?.total_orders || 0),
-        active_orders: Number(activeRow?.active_orders || 0),
-        completed_orders: Number(doneRow?.completed_orders || 0),
-        delayed_orders: Number(lateRow?.delayed_orders || 0),
+        total_revenue: Number(stats?.total_revenue || 0),
+        total_orders: Number(stats?.total_orders || 0),
+        active_orders: Number(stats?.active_orders || 0),
+        completed_orders: Number(stats?.completed_orders || 0),
+        delayed_orders: Number(stats?.delayed_orders || 0),
         today_attendance: Number(attRow?.today_attendance || 0),
       },
       recent_orders: recentOrders,
-      stages_breakdown: stagesBreakdown,
+      stages_breakdown: stagesBreakdown.map((s) => ({ stage: s.stage, count: Number(s.count) })),
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'GET /api/dashboard/summary');
   }
 }
-
